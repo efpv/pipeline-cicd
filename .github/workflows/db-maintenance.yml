@@ -1,0 +1,48 @@
+name: DB Maintenance (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      db_container:
+        description: "Nome do container do banco (ex: gestao_festas_db)"
+        required: true
+        type: string
+      db_user:
+        description: "Usuário do banco"
+        required: true
+        type: string
+      db_name:
+        description: "Nome do banco"
+        required: true
+        type: string
+      backup_dir:
+        description: "Diretório onde salvar os backups no servidor"
+        required: false
+        type: string
+        default: "/opt/backups"
+      retention_days:
+        description: "Quantos dias manter backups antigos"
+        required: false
+        type: number
+        default: 30
+      runner_label:
+        description: "Label do runner self-hosted a usar"
+        required: false
+        type: string
+        default: "self-hosted"
+
+jobs:
+  backup:
+    runs-on: ${{ inputs.runner_label }}
+    steps:
+      - name: Gerar backup do banco
+        run: |
+          mkdir -p "${{ inputs.backup_dir }}"
+          TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+          docker exec "${{ inputs.db_container }}" \
+            pg_dump -U "${{ inputs.db_user }}" "${{ inputs.db_name }}" \
+            > "${{ inputs.backup_dir }}/${{ inputs.db_name }}_${TIMESTAMP}.sql"
+
+      - name: Remover backups antigos
+        run: |
+          find "${{ inputs.backup_dir }}" -name "*.sql" -mtime "+${{ inputs.retention_days }}" -delete

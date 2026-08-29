@@ -1,0 +1,33 @@
+name: CI Frontend (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Diretório do frontend"
+        required: false
+        type: string
+        default: "./frontend"
+      node_version:
+        description: "Versão do Node.js"
+        required: false
+        type: string
+        default: "22"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: "npm"
+          cache-dependency-path: "${{ inputs.working_directory }}/package-lock.json"
+
+      - run: npm ci
+      - run: npm run test -- --run --passWithNoTests

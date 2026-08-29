@@ -1,0 +1,30 @@
+name: Security Scan (reusable)
+
+# ATENÇÃO: este workflow é um ponto de partida genérico.
+# Ajuste conforme as regras de segurança específicas de cada projeto
+# (ex: escanear múltiplas imagens, falhar só em CRITICAL, notificar Slack, etc.)
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "Nome:tag da imagem a escanear (ex: gestao_festas_api:latest)"
+        required: true
+        type: string
+      severity:
+        description: "Níveis de severidade que devem falhar o job"
+        required: false
+        type: string
+        default: "CRITICAL,HIGH"
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Escanear vulnerabilidades com Trivy
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ inputs.image_name }}
+          format: "table"
+          severity: ${{ inputs.severity }}
+          exit-code: "1"

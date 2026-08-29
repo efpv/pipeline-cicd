@@ -1,0 +1,51 @@
+name: PR Preview Deploy (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      project_dir:
+        description: "Caminho absoluto do projeto no servidor"
+        required: true
+        type: string
+      base_port:
+        description: "Porta base para ambientes de preview (soma o número da PR)"
+        required: false
+        type: number
+        default: 9000
+      runner_label:
+        description: "Label do runner self-hosted a usar"
+        required: false
+        type: string
+        default: "self-hosted"
+    secrets:
+      github_token:
+        required: true
+
+jobs:
+  pr-preview:
+    runs-on: ${{ inputs.runner_label }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Subir ambiente de preview isolado por PR
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          cd "${{ inputs.project_dir }}"
+          PROJECT_NAME="pr-${PR_NUMBER}"
+          PORT=$(( ${{ inputs.base_port }} + PR_NUMBER ))
+          docker compose -p "$PROJECT_NAME" -f docker-compose.dev.yml up -d --build --wait
+          echo "PREVIEW_PORT=$PORT" >> "$GITHUB_ENV"
+
+      - name: Comentar URL de preview na PR
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.github_token }}
+          script: |
+            const port = process.env.PREVIEW_PORT;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `🚀 Ambiente de preview no ar na porta ${port}`
+            });

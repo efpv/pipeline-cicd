@@ -1,0 +1,46 @@
+name: Rollback (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      project_dir:
+        description: "Caminho absoluto do projeto no servidor"
+        required: true
+        type: string
+      compose_file:
+        description: "Arquivo docker-compose a usar"
+        required: false
+        type: string
+        default: "docker-compose.prod.yml"
+      health_url:
+        description: "URL de healthcheck a validar após o rollback"
+        required: true
+        type: string
+      runner_label:
+        description: "Label do runner self-hosted a usar"
+        required: false
+        type: string
+        default: "self-hosted"
+
+jobs:
+  rollback:
+    runs-on: ${{ inputs.runner_label }}
+    steps:
+      - name: Identificar tag anterior e reverter
+        run: |
+          cd "${{ inputs.project_dir }}"
+          git fetch --tags
+          CURRENT_TAG=$(git describe --tags --abbrev=0)
+          PREVIOUS_TAG=$(git describe --tags --abbrev=0 "${CURRENT_TAG}^")
+          echo "Revertendo de $CURRENT_TAG para $PREVIOUS_TAG"
+          git reset --hard "$PREVIOUS_TAG"
+
+      - name: Subir containers com versão anterior
+        run: |
+          cd "${{ inputs.project_dir }}"
+          docker compose -f "${{ inputs.compose_file }}" up -d --build --wait
+
+      - name: Validar healthcheck pós-rollback
+        run: |
+          sleep 10
+          curl --retry 10 --retry-delay 2 --retry-all-errors -f -s "${{ inputs.health_url }}"
