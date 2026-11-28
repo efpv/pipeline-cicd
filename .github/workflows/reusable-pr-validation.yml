@@ -17,7 +17,7 @@ on:
         type: string
         default: '^(feature|bugfix|hotfix)/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
       commit_pattern:
-        description: "Regex POSIX ERE para mensagens de commit convencionais"
+        description: "Regex POSIX ERE para mensagens de commit convencionais (prefixo comparado sem diferenciar maiúsculas; merges são ignorados)"
         required: false
         type: string
         default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .{1,}'
@@ -158,11 +158,12 @@ jobs:
           total=0
           while IFS= read -r subject; do
             [ -z "$subject" ] && continue
-            case "$subject" in
-              Merge\ *) continue ;;
-            esac
+            if printf '%s\n' "$subject" | grep -Eiq -- '^merge([ :]|$)'; then
+              continue
+            fi
             total=$((total + 1))
-            if ! printf '%s\n' "$subject" | grep -Eq -- "$COMMIT_PATTERN"; then
+            normalized=$(printf '%s' "$subject" | tr '[:upper:]' '[:lower:]')
+            if ! printf '%s\n' "$normalized" | grep -Eq -- "$COMMIT_PATTERN"; then
               echo "::error::Commit fora do padrão: $subject"
               invalid=1
             fi
@@ -178,7 +179,7 @@ jobs:
     name: Quality gate
     needs: validate
     if: needs.validate.outputs.valid == 'true'
-    uses: $/.github/workflows/reusable-code-quality.yml
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-code-quality.yml@v1
     with:
       working_directory: ${{ inputs.working_directory }}
       lint_enabled: ${{ inputs.lint_enabled }}
@@ -214,24 +215,34 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
           BRANCH_NAME: ${{ github.ref_name }}
           BASE_BRANCH: ${{ inputs.base_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          API="$GITHUB_API_URL/repos/$GH_REPO"
+          OWNER="${GH_REPO%%/*}"
+          AUTH=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2026-03-10")
           TITLE="Autopr: $BRANCH_NAME -> $BASE_BRANCH"
           BODY=$(printf 'PR criado automaticamente pelo workflow de validação.\n\n- Branch: `%s`\n- Base: `%s`\n- Execução: %s\n' "$BRANCH_NAME" "$BASE_BRANCH" "$RUN_URL")
-          EXISTING=$(gh pr list --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
-            --json number --jq '.[0].number // empty' 2>/dev/null || true)
+
+          EXISTING=$(curl -sSf "${AUTH[@]}" -X GET "$API/pulls" --get \
+            --data-urlencode "state=open" \
+            --data-urlencode "head=$OWNER:$BRANCH_NAME" \
+            --data-urlencode "base=$BASE_BRANCH" \
+            --data-urlencode "per_page=1" | jq -r '.[0].number // empty' || true)
 
           if [ -n "$EXISTING" ]; then
-            gh pr edit "$EXISTING" --title "$TITLE" --body "$BODY"
+            PAYLOAD=$(jq -n --arg title "$TITLE" --arg body "$BODY" '{title: $title, body: $body}')
+            curl -sSf "${AUTH[@]}" -X PATCH "$API/pulls/$EXISTING" -d "$PAYLOAD" >/dev/null
             NUMBER="$EXISTING"
           else
-            gh pr create --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
-              --title "$TITLE" --body "$BODY" >/dev/null
-            NUMBER=$(gh pr list --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
-              --json number --jq '.[0].number')
+            PAYLOAD=$(jq -n --arg title "$TITLE" --arg head "$BRANCH_NAME" --arg base "$BASE_BRANCH" --arg body "$BODY" \
+              '{title: $title, head: $head, base: $base, body: $body}')
+            CREATED=$(curl -sSf "${AUTH[@]}" -X POST "$API/pulls" -d "$PAYLOAD")
+            NUMBER=$(printf '%s' "$CREATED" | jq -r '.number')
           fi
 
           echo "pr_number=$NUMBER" >> "$GITHUB_OUTPUT"

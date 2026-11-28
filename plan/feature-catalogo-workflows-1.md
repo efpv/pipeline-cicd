@@ -63,7 +63,7 @@ Plano executável para criar o catálogo de workflows reutilizáveis da conta `e
 | Task | Description | Completed | Date |
 |------|-------------|-----------|------|
 | TASK-009 | Criar `reusable-pr-validation.yml` com validação de branch e commits | ✅ | 2026-11-28 |
-| TASK-010 | Integrar o quality gate via chamada `$/` ao workflow de qualidade | ✅ | 2026-11-28 |
+| TASK-010 | Integrar o quality gate via chamada explícita `efpv/pipeline-cicd/...@v1` ao workflow de qualidade | ✅ | 2026-11-28 |
 | TASK-011 | Implementar criação/atualização idempotente de PR via `gh pr list/create/edit` | ✅ | 2026-11-28 |
 | TASK-012 | Criar `reusable-release-candidate.yml` publicando pré-release com `gh release` | ✅ | 2026-11-28 |
 | TASK-013 | Criar `reusable-release.yml` publicando release final e tag com `gh release` | ✅ | 2026-11-28 |
@@ -115,7 +115,7 @@ Plano executável para criar o catálogo de workflows reutilizáveis da conta `e
 ## 6. Testing
 
 - **TEST-001**: Parse YAML de todos os arquivos `.yml` com `yaml.safe_load`.
-- **TEST-002**: Verificar que toda referência `$/.github/workflows/*.yml` aponta para arquivo existente.
+- **TEST-002**: Verificar que toda referência `efpv/pipeline-cicd/.github/workflows/*.yml@v1` aponta para arquivo existente.
 - **TEST-003**: Validar que `on.workflow_call.outputs` referencia `jobs.<id>.outputs` declarados.
 - **TEST-004**: Executar o parser de versionamento com tags `v1.2.0` e `v1.3.0-rc.1` em repositório temporário.
 - **TEST-005**: Conferir ausência de segredos literais, `pull_request_target` e runners self-hosted nos arquivos novos.

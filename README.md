@@ -7,6 +7,9 @@ Cada repositório consome os workflows por `workflow_call`. Não é necessário 
 > [!IMPORTANT]
 > Consumidores devem fixar uma tag de versão (`@v1`), nunca `@main`. Esta regra vem de [`AGENTS.md`](./AGENTS.md) e prevalece sobre os exemplos com `@main` presentes em `tarefa.txt`. Publicar `v1` é pré-requisito para o consumo estável.
 
+> [!NOTE]
+> `efpv/pipeline-cicd` é **público**. Repositório público não consegue chamar reusable workflow de repositório privado. O catálogo não contém segredos nem credenciais.
+
 ## Arquitetura
 
 ```text
@@ -70,11 +73,15 @@ Regras de proteção recomendadas: [`docs/branch-protection.md`](./docs/branch-p
 
 ### Chamadas internas
 
-`reusable-pr-validation.yml` chama `reusable-code-quality.yml`, e os workflows de release chamam `reusable-versioning.yml`, usando `$/.github/workflows/...`. Essa sintaxe resolve para o mesmo repositório/commit do workflow em execução e evita duplicidade de lógica.
+`reusable-pr-validation.yml` chama `reusable-code-quality.yml`, e os workflows de release chamam `reusable-versioning.yml`, usando `efpv/pipeline-cicd/.github/workflows/...@v1`.
+
+> [!WARNING]
+> Não usar `$/.github/workflows/...` em chamadas aninhadas. Em workflow chamado por outro repositório, `$/` resolve para o repositório do **caller raiz**, não para o catálogo. O GitHub reporta `--> "./.github/workflows/reusable-code-quality.yml" : workflow was not found`. Referência explícita com `owner/repo@ref` é obrigatória.
 
 ## Estratégia de versão
 
 - Contrato de entrada: **Conventional Commits**.
+- Prefixo comparado sem diferenciar maiúsculas (`Fix:` ≅ `fix:`); commits `merge:`/`Merge ...` são ignorados na validação.
 - `BREAKING CHANGE` ou `!:` → `major`.
 - `feat:` → `minor`.
 - `fix:`, `perf:`, `refactor:` → `patch`.
@@ -113,7 +120,7 @@ jobs:
       working_directory: .
 ```
 
-No `push` de feature, o PR para `develop` é criado ou atualizado automaticamente. No evento `pull_request`, o auto-PR é ignorado e os checks falhantes bloqueiam o merge.
+No `push` de feature, o PR para `develop` é criado ou atualizado automaticamente. No evento `pull_request`, o auto-PR é ignorado e os checks falhantes bloqueiam o merge. A sincronização usa a REST API com `curl` e `GITHUB_TOKEN`, sem depender de inferência de repositório do `gh`. Cache de pip/npm respeita `working_directory`.
 
 Para manter ferramentas já existentes no repositório, sobrescreva os comandos no caller:
 
@@ -125,6 +132,17 @@ with:
 ```
 
 Comando vazio desativa aquela etapa.
+
+> [!IMPORTANT]
+> Auto-PR exige `Allow GitHub Actions to create and approve pull requests` no repositório consumidor. Habilite com:
+>
+> ```text
+> PUT /repos/{owner}/{repo}/actions/permissions/workflow
+> {"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}
+> ```
+>
+> PRs criados por `github-actions[bot]` podem gerar uma execução `pull_request` em `action_required`; aprove-a uma vez na UI ou via `POST /actions/runs/{id}/approve`.
+
 
 ### 2. Release candidate
 
@@ -203,6 +221,27 @@ git push origin v1:refs/tags/v1
 - `concurrency` serializa releases para evitar races.
 - Nenhuma action third-party nos novos workflows; `gh`, Python e Bash já estão no runner.
 - Nenhum runner self-hosted nos workflows do catálogo.
+
+## Diagnóstico: `workflow was not found`
+
+Erro típico ao validar um caller:
+
+```text
+error parsing called workflow
+".github/workflows/release.yml"
+-> "efpv/pipeline-cicd/.github/workflows/reusable-release.yml@v1"
+: workflow was not found.
+```
+
+Causa: `efpv` é conta **user**, não organization. Com o catálogo privado e `access_level: none`/`user`, apenas repositórios privados da mesma conta conseguiam chamar os workflows; consumidores públicos falhavam na resolução.
+
+Correção aplicada:
+1. Confirmar que a tag e o arquivo existem: `git cat-file -e v1:.github/workflows/reusable-release.yml`.
+2. Ajustar `Settings → Actions → General → Access` para `Accessible from repositories owned by 'efpv'` (`access_level: user`) — necessário para consumidores privados.
+3. Tornar `efpv/pipeline-cicd` público — necessário para `analise-de-ativos`, `news-intelligence-hub` e `plataformaDeCursos` (públicos).
+4. Verificar sem autenticação: `GET https://api.github.com/repos/efpv/pipeline-cicd` e leitura de `reusable-release.yml@v1`.
+
+`actionlint` não detecta esse problema: a sintaxe está correta; a falha é de acesso/resolução no lado do GitHub.
 
 ## Segurança
 
