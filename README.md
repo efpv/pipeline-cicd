@@ -120,7 +120,7 @@ jobs:
       working_directory: .
 ```
 
-No `push` de feature, o PR para `develop` é criado ou atualizado automaticamente. No evento `pull_request`, o auto-PR é ignorado e os checks falhantes bloqueiam o merge.
+No `push` de feature, o PR para `develop` é criado ou atualizado automaticamente. No evento `pull_request`, o auto-PR é ignorado e os checks falhantes bloqueiam o merge. A criação usa `GH_REPO` explícito no `gh` CLI para não depender da inferência de repositório durante o checkout.
 
 Para manter ferramentas já existentes no repositório, sobrescreva os comandos no caller:
 
