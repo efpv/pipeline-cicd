@@ -1,192 +1,225 @@
 # pipeline-cicd
 
-Esteira de CI/CD reutilizável para projetos baseados na arquitetura
-FastAPI + PostgreSQL + Vite/React (PWA) + Docker + Traefik/Cloudflare Tunnel.
+Catálogo centralizado de **workflows reutilizáveis** do GitHub Actions para os repositórios da conta `efpv`.
 
-Cada projeto **não copia** esses workflows — ele os **chama** via
-`workflow_call`, apontando para uma tag deste repositório (ex: `@v1`).
-Quando este repositório evolui, os projetos que apontam para a mesma
-tag recebem a melhoria automaticamente no próximo push.
+Cada repositório consome os workflows por `workflow_call`. Não é necessário copiar YAML de CI para cada projeto.
 
-## Versionamento
+> [!IMPORTANT]
+> Consumidores devem fixar uma tag de versão (`@v1`), nunca `@main`. Esta regra vem de [`AGENTS.md`](./AGENTS.md) e prevalece sobre os exemplos com `@main` presentes em `tarefa.txt`. Publicar `v1` é pré-requisito para o consumo estável.
 
-Sempre publique mudanças com uma tag semântica antes de considerar
-"pronto para uso":
+## Arquitetura
+
+```text
+.github/
+├── workflows/
+│   ├── reusable-pr-validation.yml      # branch, commits, quality gate, auto-PR
+│   ├── reusable-code-quality.yml       # detecção de stack + lint/test/build
+│   ├── reusable-release-candidate.yml  # 1.2.0-rc.N + pré-release
+│   ├── reusable-release.yml            # v1.2.0 + release final
+│   ├── reusable-versioning.yml         # cálculo isolado de SemVer
+│   ├── ci.yml                          # legado: testes de frontend
+│   ├── deploy.yml                      # legado: deploy self-hosted
+│   ├── pr-deploy.yml                   # legado: preview self-hosted
+│   ├── rollback.yml                    # legado: rollback self-hosted
+│   ├── db-maintenance.yml              # legado: backup self-hosted
+│   ├── seguranca.yml                   # legado: Trivy
+│   └── performance.yml                 # legado: Lighthouse
+├── ISSUE_TEMPLATE/
+│   ├── bug_report.md
+│   └── feature_request.md
+└── pull_request_template.md
+
+docs/
+├── analise-inicial.md
+├── branch-protection.md
+├── relatorio-final.md
+└── adr/
+    └── adr-0001-versionamento-semver.md
+
+plan/
+└── feature-catalogo-workflows-1.md
+```
+
+Os workflows novos usam somente `ubuntu-latest`. Os workflows legados dependem de runners self-hosted e foram preservados por compatibilidade; não fazem parte do catálogo leve.
+
+## Fluxo Git
+
+```mermaid
+flowchart LR
+    D[develop] --> F[feature/* · bugfix/* · hotfix/*]
+    F -->|push: valida branch, commits, lint, testes, build| PR[PR automatico → develop]
+    PR -->|aprovacao humana| D
+    D -->|push: calcula 1.2.0-rc.N| RC[Pre-release]
+    D -->|merge| M[main]
+    M -->|push: calcula v1.2.0| R[Release final + tag + changelog]
+```
+
+Branches aceitas: `main`, `develop`, `feature/*`, `bugfix/*`, `hotfix/*`.
+
+Regras de proteção recomendadas: [`docs/branch-protection.md`](./docs/branch-protection.md).
+
+## Workflows do catálogo
+
+| Workflow | Responsabilidade | Permissão mínima do consumidor |
+|---|---|---|
+| `reusable-pr-validation.yml` | Valida nome da branch, Conventional Commits, executa quality gate e cria/atualiza PR | `contents: read`, `pull-requests: write` |
+| `reusable-code-quality.yml` | Detecta `requirements.txt`, `pyproject.toml`, `package.json`, `tsconfig.json`; roda lint, testes, typecheck e build | `contents: read` |
+| `reusable-release-candidate.yml` | Gera versão candidata, changelog preliminar e pré-release em `develop` | `contents: write` |
+| `reusable-release.yml` | Gera versão final, tag, release e changelog em `main` | `contents: write` |
+| `reusable-versioning.yml` | Determina próxima versão, aplica SemVer e expõe metadata | `contents: read` |
+
+### Chamadas internas
+
+`reusable-pr-validation.yml` chama `reusable-code-quality.yml`, e os workflows de release chamam `reusable-versioning.yml`, usando `$/.github/workflows/...`. Essa sintaxe resolve para o mesmo repositório/commit do workflow em execução e evita duplicidade de lógica.
+
+## Estratégia de versão
+
+- Contrato de entrada: **Conventional Commits**.
+- `BREAKING CHANGE` ou `!:` → `major`.
+- `feat:` → `minor`.
+- `fix:`, `perf:`, `refactor:` → `patch`.
+- `docs:`, `test:`, `ci:`, `chore:`, `style:`, `build:` → não geram bump.
+- `develop` publica `vX.Y.Z-rc.N`, incrementando `N` a cada push sem nova tag estável.
+- `main` publica `vX.Y.Z` com tag e GitHub Release.
+- Publicação é idempotente: `gh release view` decide entre `create` e `edit`.
+
+Decisão completa e alternativas avaliadas: [`docs/adr/adr-0001-versionamento-semver.md`](./docs/adr/adr-0001-versionamento-semver.md).
+
+Resumo: Release Please foi usado como referência conceitual, mas seu modelo de Release PR adiciona um ciclo incompatível com RCs em todo merge em `develop`. semantic-release foi descartado pelo custo de plugins Node. A implementação nativa em `reusable-versioning.yml` mantém a semântica com menos dependências.
+
+## Como consumir
+
+### 1. Validação de PR e feature
+
+`.github/workflows/pr-validation.yml` no repositório consumidor:
+
+```yaml
+name: Validação de PR
+on:
+  push:
+    branches: [feature/**, bugfix/**, hotfix/**]
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  validate:
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-pr-validation.yml@v1
+    with:
+      base_branch: develop
+      working_directory: .
+```
+
+No `push` de feature, o PR para `develop` é criado ou atualizado automaticamente. No evento `pull_request`, o auto-PR é ignorado e os checks falhantes bloqueiam o merge.
+
+### 2. Release candidate
+
+`.github/workflows/release-candidate.yml`:
+
+```yaml
+name: Release Candidate
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: write
+
+jobs:
+  candidate:
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-release-candidate.yml@v1
+```
+
+### 3. Release final
+
+`.github/workflows/release.yml`:
+
+```yaml
+name: Release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-release.yml@v1
+```
+
+O push em `main` deve ocorrer somente por merge de `develop`, protegido por PR e aprovação.
+
+### 4. Qualidade isolada
+
+```yaml
+name: Qualidade
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-code-quality.yml@v1
+    with:
+      working_directory: ./frontend
+```
+
+## Publicação de nova versão do catálogo
+
+1. Mesclar a mudança em `main` por PR.
+2. Validar o release gerado automaticamente.
+3. Criar tag de catálogo:
 
 ```bash
 git tag v1.0.0
 git push origin v1.0.0
+git push origin v1:refs/tags/v1
 ```
 
-Projetos consumidores devem apontar para uma tag (`@v1.0.0` ou `@v1`),
-nunca para `@main`, para não quebrar de surpresa quando você fizer
-uma mudança incompatível aqui.
+4. Atualizar consumidores de `@v1` apenas quando a mudança for compatível. Mudanças incompatíveis exigem `@v2`.
 
-## Pré-requisito: runner self-hosted a nível de organização
+## Custo e eficiência
 
-Os workflows que usam `runner_label: self-hosted` (deploy, rollback,
-pr-deploy, db-maintenance) precisam de um runner registrado em
-**Settings da organização → Actions → Runners** (não no repositório
-individual), para que qualquer projeto da organização consiga usá-lo.
+- Um único runner por validação; sem matrizes de versões ou sistemas operacionais.
+- Cache de dependências com chaves baseadas em lockfile.
+- `concurrency` cancela validações obsoletas da mesma branch/PR.
+- `concurrency` serializa releases para evitar races.
+- Nenhuma action third-party nos novos workflows; `gh`, Python e Bash já estão no runner.
+- Nenhum runner self-hosted nos workflows do catálogo.
 
----
+## Segurança
 
-## Como consumir cada workflow
+- `permissions` explícitas e mínimas em todos os workflows novos.
+- Dados de branch e commit passados por `env`, nunca interpolados diretamente em `run`.
+- Outputs multilinha escritos com delimitador aleatório.
+- `persist-credentials: false` quando o job não precisa de credenciais Git.
+- `gh release` usa `github.token` do repositório consumidor; nenhum segredo é impresso.
+- Habilitar secret scanning e push protection na organização.
 
-### 1. CI (testes de frontend)
+## Documentação adicional
 
-`.github/workflows/00-ci.yml` no projeto:
+- [Análise inicial](./docs/analise-inicial.md)
+- [Plano de implementação](./plan/feature-catalogo-workflows-1.md)
+- [Branch protection](./docs/branch-protection.md)
+- [Relatório final](./docs/relatorio-final.md)
+- [ADR de versionamento](./docs/adr/adr-0001-versionamento-semver.md)
 
-```yaml
-name: CI
-on:
-  pull_request:
-    branches: [develop, main]
+## Skills aplicadas
 
-jobs:
-  test:
-    uses: efpv/pipeline-cicd/.github/workflows/ci.yml@v1
-    with:
-      working_directory: "./frontend"
-      node_version: "22"
-```
-
-### 2. Deploy (develop ou main)
-
-`.github/workflows/02-deploy-develop.yml`:
-
-```yaml
-name: Deploy Develop
-on:
-  push:
-    branches: [develop]
-
-jobs:
-  deploy:
-    uses: efpv/pipeline-cicd/.github/workflows/deploy.yml@v1
-    with:
-      project_dir: /opt/gestao_festas
-      git_ref: develop
-      compose_file: docker-compose.dev.yml
-      health_url: http://localhost:8000/health/
-```
-
-`.github/workflows/03-release-deploy-main.yml` (mesmo workflow, inputs diferentes):
-
-```yaml
-name: Release Deploy Main
-on:
-  push:
-    branches: [main]
-
-jobs:
-  deploy:
-    uses: efpv/pipeline-cicd/.github/workflows/deploy.yml@v1
-    with:
-      project_dir: /opt/gestao_festas
-      git_ref: main
-      compose_file: docker-compose.prod.yml
-      health_url: http://localhost:8000/health/
-```
-
-### 3. PR Preview Deploy
-
-`.github/workflows/01-pr-deploy.yml`:
-
-```yaml
-name: PR Deploy
-on:
-  pull_request:
-    branches: [develop]
-
-jobs:
-  preview:
-    uses: efpv/pipeline-cicd/.github/workflows/pr-deploy.yml@v1
-    with:
-      project_dir: /opt/gestao_festas
-      base_port: 9000
-    secrets:
-      github_token: ${{ secrets.GITHUB_TOKEN }}
-```
-
-### 4. Rollback
-
-`.github/workflows/04-rollback-main.yml`:
-
-```yaml
-name: Rollback Main
-on:
-  workflow_dispatch:
-
-jobs:
-  rollback:
-    uses: efpv/pipeline-cicd/.github/workflows/rollback.yml@v1
-    with:
-      project_dir: /opt/gestao_festas
-      compose_file: docker-compose.prod.yml
-      health_url: http://localhost:8000/health/
-```
-
-### 5. Manutenção de banco (backup agendado)
-
-`.github/workflows/05-db-maintenance.yml`:
-
-```yaml
-name: DB Maintenance
-on:
-  schedule:
-    - cron: "0 3 * * *" # todo dia às 3h
-
-jobs:
-  backup:
-    uses: efpv/pipeline-cicd/.github/workflows/db-maintenance.yml@v1
-    with:
-      db_container: gestao_festas_db
-      db_user: gestao_festas
-      db_name: gestao_festas
-```
-
-### 6. Segurança (scan de imagem) — ponto de partida
-
-`.github/workflows/06-seguranca.yml`:
-
-```yaml
-name: Security Scan
-on:
-  push:
-    branches: [main]
-
-jobs:
-  scan:
-    uses: efpv/pipeline-cicd/.github/workflows/seguranca.yml@v1
-    with:
-      image_name: gestao_festas_api:latest
-```
-
-### 7. Performance — ponto de partida
-
-`.github/workflows/07-performance.yml`:
-
-```yaml
-name: Performance Check
-on:
-  push:
-    branches: [main]
-
-jobs:
-  lighthouse:
-    uses: efpv/pipeline-cicd/.github/workflows/performance.yml@v1
-    with:
-      target_url: https://seudominio.com
-```
-
----
-
-## Nota sobre `seguranca.yml` e `performance.yml`
-
-Esses dois foram criados como pontos de partida genéricos (Trivy para
-scan de imagem, Lighthouse CI para performance de frontend), já que
-o conteúdo exato dos seus workflows atuais com esses nomes não estava
-disponível para replicar fielmente. Ajuste os thresholds, ferramentas
-e critérios de falha conforme a necessidade real de cada projeto antes
-de confiar neles em produção.
+| Skill | Uso nesta entrega |
+|---|---|
+| `github-actions-efficiency` | Auditoria de triggers, cache, concurrency e eliminação de matrizes |
+| `github-actions-hardening` | `permissions` mínimas, `env` para dados não confiáveis, sem `pull_request_target` |
+| `devops-rollout-plan` | Riscos, verificação, rollback e próximos passos no relatório final |
+| `create-implementation-plan` | Plano determinístico em `plan/feature-catalogo-workflows-1.md` |
+| `create-architectural-decision-record` | ADR de escolha de versionamento |
+| `conventional-commit` | Contrato de commits e mensagem da entrega |
+| `secret-scanning` | Revisão de exposição zero e recomendação de push protection |
+| `create-readme` / `documentation-writer` | Estruturação deste README e docs em português |
+| `caveman` | Comunicação concisa e execução silenciosa |

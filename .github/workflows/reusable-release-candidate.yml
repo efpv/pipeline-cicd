@@ -1,0 +1,100 @@
+name: Release Candidate (reusable)
+
+# Chamado no push em develop. Calcula 1.2.0-rc.N e publica pré-release.
+
+on:
+  workflow_call:
+    inputs:
+      develop_branch:
+        description: "Branch de desenvolvimento (documentação/metadata)"
+        required: false
+        type: string
+        default: develop
+      base_branch:
+        description: "Branch de produção (documentação/metadata)"
+        required: false
+        type: string
+        default: main
+      version_prefix:
+        description: "Prefixo das tags Git"
+        required: false
+        type: string
+        default: v
+      prerelease_prefix:
+        description: "Prefixo das versões candidatas"
+        required: false
+        type: string
+        default: rc
+      initial_version:
+        description: "Versão inicial quando ainda não existir tag estável"
+        required: false
+        type: string
+        default: 0.1.0
+    outputs:
+      version:
+        description: "Versão candidata calculada"
+        value: ${{ jobs.version.outputs.version }}
+      tag:
+        description: "Tag da pré-release"
+        value: ${{ jobs.version.outputs.tag }}
+      release_url:
+        description: "URL da pré-release publicada"
+        value: ${{ jobs.prerelease.outputs.release_url }}
+      should_release:
+        description: "true quando a pré-release foi publicada"
+        value: ${{ jobs.version.outputs.should_release }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Calcular versão candidata
+    uses: $/.github/workflows/reusable-versioning.yml
+    with:
+      mode: candidate
+      base_branch: ${{ inputs.base_branch }}
+      develop_branch: ${{ inputs.develop_branch }}
+      version_prefix: ${{ inputs.version_prefix }}
+      prerelease_prefix: ${{ inputs.prerelease_prefix }}
+      initial_version: ${{ inputs.initial_version }}
+
+  prerelease:
+    name: Publicar pré-release
+    needs: version
+    if: needs.version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_url: ${{ steps.publish.outputs.release_url }}
+    steps:
+      - name: Publicar pré-release no GitHub Releases
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          CHANGELOG: ${{ needs.version.outputs.changelog }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$CHANGELOG" > CHANGELOG.md
+          TITLE="Pré-release $TAG ($VERSION)"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file CHANGELOG.md --prerelease
+          else
+            gh release create "$TAG" \
+              --title "$TITLE" \
+              --notes-file CHANGELOG.md \
+              --prerelease \
+              --target "$TARGET"
+          fi
+
+          URL=$(gh release view "$TAG" --json url --jq .url)
+          echo "release_url=$URL" >> "$GITHUB_OUTPUT"

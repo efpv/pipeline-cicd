@@ -1,0 +1,122 @@
+# Relatório Final — Catálogo de Workflows Reutilizáveis
+
+Data: 2026-11-28  
+Branch: `feat/catalogo-workflows-reutilizaveis` (criada de `origin/main`)  
+Commit: `2e5c003`  
+Branch remota: publicada em `origin/feat/catalogo-workflows-reutilizaveis`  
+PR: https://github.com/efpv/pipeline-cicd/pull/new/feat/catalogo-workflows-reutilizaveis  
+Modo de validação: estático. `gh` CLI indisponível no ambiente; nenhuma execução real no GitHub foi disparada e o PR precisa ser aberto manualmente pelo link acima.
+
+## 1. Análise Inicial
+
+- Repositório continha sete workflows reutilizáveis voltados a frontend, deploy, preview, rollback, banco, segurança e performance.
+- Havia sete lacunas funcionais principais: validação de branch/commits, auto-PR, qualidade multi-stack, RC, release final, versionamento isolado e templates.
+- `main` local estava divergente de `origin/main` (`ahead 1`, `behind 1`), com working tree limpo.
+- Nenhum workflow existente foi removido ou alterado.
+
+Detalhes: [`analise-inicial.md`](./analise-inicial.md).
+
+## 2. Plano de Implementação
+
+- Quatro fases: diagnóstico/ADR, núcleo de versionamento e qualidade, validação/releases, documentação e validação.
+- Nenhuma dependência de pacote foi adicionada ao repositório.
+- Ferramentas usadas em runtime: GitHub CLI `gh`, Python 3 e Bash, todos presentes em `ubuntu-latest`.
+- Plano executável: [`../plan/feature-catalogo-workflows-1.md`](../plan/feature-catalogo-workflows-1.md).
+
+## 3. Implementação
+
+### Arquivos criados
+
+| Arquivo | Função |
+|---|---|
+| `.github/workflows/reusable-pr-validation.yml` | Valida branch, commits e quality gate; cria/atualiza PR para `develop` |
+| `.github/workflows/reusable-code-quality.yml` | Detecta Python/JS/TS e executa lint, testes, typecheck e build |
+| `.github/workflows/reusable-release-candidate.yml` | Gera `vX.Y.Z-rc.N` e publica pré-release |
+| `.github/workflows/reusable-release.yml` | Gera `vX.Y.Z`, tag e release final |
+| `.github/workflows/reusable-versioning.yml` | Calcula SemVer, changelog e metadata |
+| `.github/pull_request_template.md` | Template padrão de PR |
+| `.github/ISSUE_TEMPLATE/bug_report.md` | Template de bug |
+| `.github/ISSUE_TEMPLATE/feature_request.md` | Template de funcionalidade |
+| `docs/analise-inicial.md` | Diagnóstico do estado anterior |
+| `docs/branch-protection.md` | Configuração recomendada de proteção |
+| `docs/relatorio-final.md` | Este relatório |
+| `docs/adr/adr-0001-versionamento-semver.md` | Decisão de versionamento |
+| `plan/feature-catalogo-workflows-1.md` | Plano determinístico da entrega |
+
+### Arquivos alterados
+
+| Arquivo | Alteração |
+|---|---|
+| `README.md` | Reestruturado com arquitetura, fluxo Git, estratégia de versão, exemplos de consumo, custo, segurança e links das docs |
+
+### Decisões técnicas
+
+- Release Please foi adotado como referência semântica, mas não como action: o Release PR cria um ciclo extra incompatível com RC em cada merge em `develop`.
+- semantic-release foi descartado por exigir Node e múltiplos plugins em cada repositório consumidor.
+- O parser de Conventional Commits ficou isolado em `reusable-versioning.yml`.
+- Chamadas internas usam `$/.github/workflows/...`, que resolve para o repositório/commit do workflow em execução. Isso evita `@main` e evita o problema de `./` em workflows aninhados vindos de outro repositório.
+- Consumidores devem fixar `@v1`, conforme `AGENTS.md` local; os exemplos `@main` de `tarefa.txt` não foram seguidos por precedência de regra local.
+- Todos os workflows novos declaram `permissions`, `concurrency` explícito e usam somente `ubuntu-latest`.
+
+## 4. Validação
+
+| Verificação | Resultado |
+|---|---|
+| Parse YAML dos 12 workflows (`yaml.safe_load`) | OK |
+| Inputs referenciados declarados | OK |
+| Outputs de workflow mapeados para jobs existentes | OK |
+| Referências `$/` apontando para arquivos existentes | OK |
+| Arquivos obrigatórios presentes | OK |
+| Parser SemVer com 6 cenários (`feat`, `fix`, breaking, RC incremental, docs-only) | OK |
+| Busca por `pull_request_target`, `workflow_run`, `secrets.*`, runner self-hosted nos arquivos novos | OK |
+| Busca por segredos literais (`ghp_`, `github_pat_`, `AKIA`, `BEGIN PRIVATE KEY`) | OK |
+| `actionlint` v1.7.12 | OK ao ignorar 3 avisos conhecidos de `workflow-call` para `$/`; linter ainda não reconhece essa sintaxe documentada pelo GitHub em 2026 |
+| Execução real em repositório consumidor | Não executada: `gh` CLI ausente no ambiente local |
+
+Os três avisos do `actionlint` são exclusivamente sobre `$/.github/workflows/...`. A documentação oficial do GitHub confirma `$/` como self repository reference para workflows reutilizáveis no mesmo commit. Nenhum erro de expressão, sintaxe ou output permaneceu.
+
+## 5. Riscos
+
+| Risco | Impacto | Mitigação |
+|---|---|---|
+| Consumidores ainda usando `@main` | Mudanças chegam sem controle de versão | Migrar para `@v1` após publicar a tag |
+| Commits fora do padrão convencional | Release automática não gera bump | Usar `force_release: true` ou corrigir commits |
+| Reexecução de release após novo commit | Release existente pode ser editada | `gh release view` garante idempotência; revisar notas |
+| Permissões insuficientes no consumidor | Auto-PR ou release falham | Conceder `contents: write` e `pull-requests: write` |
+| `actionlint` desatualizado | Avisos falsos em `$/` | Validar também com documentação oficial e execução real no GitHub |
+| Divergência prévia de `main` | PR pode incluir histórico local não publicado | Branch criada de `origin/main`, não do merge local |
+
+## 6. Rollback
+
+1. Reverter o PR da feature (ou o commit mergeado em `main`).
+2. Remover os cinco arquivos `reusable-*.yml`, os três templates e os documentos novos, se necessário.
+3. Restaurar `README.md` com `git checkout <commit-anterior> -- README.md`.
+4. Manter os sete workflows legados intactos; eles não foram tocados.
+5. Se alguma tag `@v1` já tiver sido publicada, criar `@v1.0.1` com o rollback ou apontar consumidores para a tag anterior válida.
+6. Não deletar releases já publicadas sem comunicação aos consumidores.
+
+## 7. Próximos Passos
+
+1. Revisar e mesclar este PR em `main` — nunca fazer push direto na branch protegida.
+2. Publicar tag `v1.0.0` e alias `v1` no repositório.
+3. Criar um repositório piloto e validar os três fluxos: PR feature → develop, RC em develop, release em main.
+4. Aplicar branch protection conforme [`branch-protection.md`](./branch-protection.md).
+5. Migrar consumidores de `@main` para `@v1`.
+6. Habilitar secret scanning, push protection e Dependabot na organização `efpv`.
+7. Se precisar de Release Please completo no futuro, substituir apenas `reusable-versioning.yml` e revisar a ADR.
+
+## 8. Skills Utilizadas e Justificativa
+
+| Skill | Justificativa |
+|---|---|
+| `github-actions-efficiency` | Direcionou cache por lockfile, `concurrency`, eliminação de matrizes e um único job de qualidade |
+| `github-actions-hardening` | Direcionou `permissions` mínimas, uso de `env` para dados não confiáveis e rejeição de `pull_request_target` |
+| `devops-rollout-plan` | Estruturou pré-validações, sinais de verificação, rollback e comunicação de riscos |
+| `create-implementation-plan` | Gerou o plano determinístico com fases, tarefas e critérios verificáveis |
+| `create-architectural-decision-record` | Gerou a ADR de versionamento com alternativas e consequências |
+| `conventional-commit` | Definiu o contrato de commits validado pelo workflow e a mensagem de commit da entrega |
+| `secret-scanning` | Orientou a revisão de exposição zero e a recomendação de push protection |
+| `create-readme` e `documentation-writer` | Estruturam README e docs em português, com separação entre how-to, reference e explanation |
+| `caveman` | Comunicação concisa e execução silenciosa conforme governança do workspace |
+
+`documentation-writer` normalmente exigiria confirmação do outline; a etapa foi suprimida porque `tarefa.txt` determina expressamente não interromper a execução para confirmação.

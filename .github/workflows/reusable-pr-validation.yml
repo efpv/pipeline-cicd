@@ -1,0 +1,196 @@
+name: Validação de PR e feature (reusable)
+
+# Chamado no push de feature/*, bugfix/*, hotfix/* ou no pull_request.
+# Valida branch, commits, quality gate e cria/atualiza PR para develop.
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        description: "Branch de destino do Pull Request"
+        required: false
+        type: string
+        default: develop
+      branch_pattern:
+        description: "Regex POSIX ERE para nome da branch (sem âncoras externas)"
+        required: false
+        type: string
+        default: '^(feature|bugfix|hotfix)/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
+      commit_pattern:
+        description: "Regex POSIX ERE para mensagens de commit convencionais"
+        required: false
+        type: string
+        default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .{1,}'
+      working_directory:
+        description: "Diretório raiz do projeto dentro do checkout"
+        required: false
+        type: string
+        default: "."
+      create_pr:
+        description: "Criar ou atualizar PR automaticamente no push da feature"
+        required: false
+        type: boolean
+        default: true
+      lint_enabled:
+        description: "Executar lint"
+        required: false
+        type: boolean
+        default: true
+      test_enabled:
+        description: "Executar testes"
+        required: false
+        type: boolean
+        default: true
+      build_enabled:
+        description: "Executar build"
+        required: false
+        type: boolean
+        default: true
+      typecheck_enabled:
+        description: "Executar checagem de tipos TypeScript"
+        required: false
+        type: boolean
+        default: true
+      python_version:
+        description: "Versão do Python"
+        required: false
+        type: string
+        default: "3.12"
+      node_version:
+        description: "Versão do Node.js"
+        required: false
+        type: string
+        default: "22"
+    outputs:
+      branch_valid:
+        description: "true quando nome da branch e commits são válidos"
+        value: ${{ jobs.validate.outputs.valid }}
+      quality_passed:
+        description: "true quando o quality gate passou"
+        value: ${{ jobs.quality.outputs.checks_passed }}
+      pr_number:
+        description: "Número do PR criado ou atualizado"
+        value: ${{ jobs.auto_pr.outputs.pr_number }}
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-validation-${{ github.repository }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validar branch e commits
+    runs-on: ubuntu-latest
+    outputs:
+      valid: ${{ steps.validate.outputs.valid }}
+      branch: ${{ steps.branch.outputs.branch }}
+    steps:
+      - name: Checkout do commit da feature
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Validar nome da branch
+        id: branch
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          BRANCH_PATTERN: ${{ inputs.branch_pattern }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s\n' "$BRANCH_NAME" | grep -Eq -- "$BRANCH_PATTERN"; then
+            echo "::error::Branch '$BRANCH_NAME' não atende ao padrão $BRANCH_PATTERN"
+            exit 1
+          fi
+          echo "branch=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Validar commits convencionais
+        id: validate
+        env:
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref || inputs.base_branch }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT_PATTERN: ${{ inputs.commit_pattern }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/heads/$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
+          BASE_SHA=$(git merge-base "origin/$BASE_BRANCH" "$HEAD_SHA")
+          git log --format='%s' "$BASE_SHA..$HEAD_SHA" > commits.txt
+
+          invalid=0
+          total=0
+          while IFS= read -r subject; do
+            [ -z "$subject" ] && continue
+            case "$subject" in
+              Merge\ *) continue ;;
+            esac
+            total=$((total + 1))
+            if ! printf '%s\n' "$subject" | grep -Eq -- "$COMMIT_PATTERN"; then
+              echo "::error::Commit fora do padrão: $subject"
+              invalid=1
+            fi
+          done < commits.txt
+
+          if [ "$invalid" -ne 0 ]; then
+            exit 1
+          fi
+          echo "Commits validados: $total"
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+
+  quality:
+    name: Quality gate
+    needs: validate
+    if: needs.validate.outputs.valid == 'true'
+    uses: $/.github/workflows/reusable-code-quality.yml
+    with:
+      working_directory: ${{ inputs.working_directory }}
+      lint_enabled: ${{ inputs.lint_enabled }}
+      test_enabled: ${{ inputs.test_enabled }}
+      build_enabled: ${{ inputs.build_enabled }}
+      typecheck_enabled: ${{ inputs.typecheck_enabled }}
+      python_version: ${{ inputs.python_version }}
+      node_version: ${{ inputs.node_version }}
+
+  auto_pr:
+    name: Criar ou atualizar PR
+    needs: validate
+    if: github.event_name == 'push' && needs.validate.outputs.valid == 'true' && inputs.create_pr
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      pr_number: ${{ steps.publish.outputs.pr_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Sincronizar Pull Request
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="Autopr: $BRANCH_NAME -> $BASE_BRANCH"
+          BODY=$(printf 'PR criado automaticamente pelo workflow de validação.\n\n- Branch: `%s`\n- Base: `%s`\n- Execução: %s\n' "$BRANCH_NAME" "$BASE_BRANCH" "$RUN_URL")
+          EXISTING=$(gh pr list --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
+            --json number --jq '.[0].number // empty' 2>/dev/null || true)
+
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --title "$TITLE" --body "$BODY"
+            NUMBER="$EXISTING"
+          else
+            gh pr create --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
+              --title "$TITLE" --body "$BODY" >/dev/null
+            NUMBER=$(gh pr list --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
+              --json number --jq '.[0].number')
+          fi
+
+          echo "pr_number=$NUMBER" >> "$GITHUB_OUTPUT"
