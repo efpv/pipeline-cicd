@@ -61,6 +61,41 @@ on:
         required: false
         type: string
         default: "22"
+      python_lint_command:
+        description: "Comando de lint Python (vazio desativa)"
+        required: false
+        type: string
+        default: "ruff check ."
+      python_test_command:
+        description: "Comando de testes Python (vazio desativa)"
+        required: false
+        type: string
+        default: "pytest -q"
+      node_lint_command:
+        description: "Comando de lint JavaScript/TypeScript (vazio desativa)"
+        required: false
+        type: string
+        default: "npm run lint --if-present"
+      node_test_command:
+        description: "Comando de testes JavaScript/TypeScript (vazio desativa)"
+        required: false
+        type: string
+        default: "npm test --if-present"
+      node_build_command:
+        description: "Comando de build JavaScript/TypeScript (vazio desativa)"
+        required: false
+        type: string
+        default: "npm run build --if-present"
+      typecheck_command:
+        description: "Comando de checagem de tipos TypeScript (vazio desativa)"
+        required: false
+        type: string
+        default: |
+          if [ -x node_modules/.bin/tsc ]; then
+            node_modules/.bin/tsc --noEmit
+          else
+            echo "TypeScript não instalado; typecheck ignorado."
+          fi
     outputs:
       branch_valid:
         description: "true quando nome da branch e commits são válidos"
@@ -152,6 +187,12 @@ jobs:
       typecheck_enabled: ${{ inputs.typecheck_enabled }}
       python_version: ${{ inputs.python_version }}
       node_version: ${{ inputs.node_version }}
+      python_lint_command: ${{ inputs.python_lint_command }}
+      python_test_command: ${{ inputs.python_test_command }}
+      node_lint_command: ${{ inputs.node_lint_command }}
+      node_test_command: ${{ inputs.node_test_command }}
+      node_build_command: ${{ inputs.node_build_command }}
+      typecheck_command: ${{ inputs.typecheck_command }}
 
   auto_pr:
     name: Criar ou atualizar PR

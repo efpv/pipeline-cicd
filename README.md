@@ -115,6 +115,17 @@ jobs:
 
 No `push` de feature, o PR para `develop` é criado ou atualizado automaticamente. No evento `pull_request`, o auto-PR é ignorado e os checks falhantes bloqueiam o merge.
 
+Para manter ferramentas já existentes no repositório, sobrescreva os comandos no caller:
+
+```yaml
+with:
+  base_branch: develop
+  python_lint_command: "black --check app/ && isort --check-only app/ && flake8 app/ --max-line-length=100"
+  node_test_command: "npm test -- --run"
+```
+
+Comando vazio desativa aquela etapa.
+
 ### 2. Release candidate
 
 `.github/workflows/release-candidate.yml`:
