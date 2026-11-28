@@ -133,6 +133,17 @@ with:
 
 Comando vazio desativa aquela etapa.
 
+> [!IMPORTANT]
+> Auto-PR exige `Allow GitHub Actions to create and approve pull requests` no repositório consumidor. Habilite com:
+>
+> ```text
+> PUT /repos/{owner}/{repo}/actions/permissions/workflow
+> {"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}
+> ```
+>
+> PRs criados por `github-actions[bot]` podem gerar uma execução `pull_request` em `action_required`; aprove-a uma vez na UI ou via `POST /actions/runs/{id}/approve`.
+
+
 ### 2. Release candidate
 
 `.github/workflows/release-candidate.yml`:

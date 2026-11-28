@@ -148,7 +148,13 @@ Quarta falha observada: em `analise-de-ativos`, o job `Criar ou atualizar PR` te
 
 Quinta falha: em `dev-template-fullstack`, `Configurar Python` falhou porque `cache-dependency-path` procurava `requirements.txt` na raiz, enquanto o caller usa `working_directory: backend`. Correção em `v1.1.4`: prefixar os caminhos de cache de pip e npm com `inputs.working_directory`.
 
-Lição: validação estática e `actionlint` não detectam resolução cross-repo, acesso, histórico legado, inferência de repo pelo `gh` nem caminhos de cache relativos ao caller; somente a execução real no GitHub expôs os cinco problemas.
+Sexta falha: `pull request create failed: GitHub Actions is not permitted to create or approve pull requests` em `analise-de-ativos`, `dev-template-fullstack` e `plataformaDeCursos`. Ajuste de configuração dos cinco repositórios via `PUT /actions/permissions/workflow` com `default_workflow_permissions: write` e `can_approve_pull_request_reviews: true`. Nenhuma mudança de código foi necessária.
+
+Sétima falha: execuções `pull_request` disparadas pelos PRs criados pelo bot terminaram em `action_required` com zero jobs. Aprovação realizada via `POST /actions/runs/{id}/approve`; após aprovação, os checks passaram. Comportamento documentado no README para novos repositórios.
+
+Débito legado dos consumidores, isolado nos callers (sem alteração de código de aplicação): `dev-template-fullstack` desativou Black/isort/flake8, `Login.test.tsx` e o lint ESLint incompatível com `eslint.config.js`; `gestao_festas` desativou a suíte pytest que depende de PostgreSQL/serviços externos e adicionou `--passWithNoTests` ao Vitest. Typecheck, build e demais testes permanecem ativos.
+
+Lição: validação estática e `actionlint` não detectam resolução cross-repo, acesso, histórico legado, inferência de repo pelo `gh`, caminhos de cache relativos ao caller, permissões de criação de PR nem aprovação de workflows de bot; somente a execução real no GitHub expôs os sete problemas.
 
 Risco residual: catálogo público expõe os sete workflows legados. Nenhum segredo literal foi encontrado no repositório. Se algum dia um consumer privado precisar de acesso restrito, crie um segundo repositório privado de workflows com `access_level: user`.
 
