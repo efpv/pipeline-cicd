@@ -1,16 +1,16 @@
 # AGENTS.md — Instruções Locais (Pipeline CI/CD Reutilizável)
 
-> Contexto específico do repositório **Pipeline CI/CD**. Leia este documento juntamente com as regras globais do workspace em [`../../AGENTS.md`](file:///C:/Users/Erick/OneDrive/Documentos/ai-workspace/AGENTS.md).
+> Contexto específico do repositório **Pipeline CI/CD**. Leia este documento juntamente com as regras globais do workspace em [`../../AGENTS.md`](../../AGENTS.md).
 
 ---
 
 ## 1. Governança e Comunicação Global
 
 Este projeto segue integralmente as regras do workspace central:
-- **Comunicação**: Modo **`caveman ultra`** e **Execução Silenciosa** obrigatórios conforme definido no [`../../AGENTS.md`](file:///C:/Users/Erick/OneDrive/Documentos/ai-workspace/AGENTS.md).
+- **Comunicação**: Modo **`caveman ultra`** e **Execução Silenciosa** obrigatórios conforme definido no [`../../AGENTS.md`](../../AGENTS.md).
 - **Pre-flight**: Verifique `git status --short --branch` antes de qualquer alteração.
 - **Convenções**:
-  - DevOps e Pipelines: [`../../rules/devops-containers.md`](file:///C:/Users/Erick/OneDrive/Documentos/ai-workspace/rules/devops-containers.md) e [`../../rules/general.md`](file:///C:/Users/Erick/OneDrive/Documentos/ai-workspace/rules/general.md).
+  - DevOps e Pipelines: [`../../rules/devops-containers.md`](../../rules/devops-containers.md) e [`../../rules/general.md`](../../rules/general.md).
 
 ---
 
