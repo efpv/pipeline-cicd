@@ -81,6 +81,7 @@ Regras de proteção recomendadas: [`docs/branch-protection.md`](./docs/branch-p
 ## Estratégia de versão
 
 - Contrato de entrada: **Conventional Commits**.
+- Prefixo comparado sem diferenciar maiúsculas (`Fix:` ≅ `fix:`); commits `merge:`/`Merge ...` são ignorados na validação.
 - `BREAKING CHANGE` ou `!:` → `major`.
 - `feat:` → `minor`.
 - `fix:`, `perf:`, `refactor:` → `patch`.

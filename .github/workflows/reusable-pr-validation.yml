@@ -17,7 +17,7 @@ on:
         type: string
         default: '^(feature|bugfix|hotfix)/[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
       commit_pattern:
-        description: "Regex POSIX ERE para mensagens de commit convencionais"
+        description: "Regex POSIX ERE para mensagens de commit convencionais (prefixo comparado sem diferenciar maiúsculas; merges são ignorados)"
         required: false
         type: string
         default: '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .{1,}'
@@ -158,11 +158,12 @@ jobs:
           total=0
           while IFS= read -r subject; do
             [ -z "$subject" ] && continue
-            case "$subject" in
-              Merge\ *) continue ;;
-            esac
+            if printf '%s\n' "$subject" | grep -Eiq -- '^merge([ :]|$)'; then
+              continue
+            fi
             total=$((total + 1))
-            if ! printf '%s\n' "$subject" | grep -Eq -- "$COMMIT_PATTERN"; then
+            normalized=$(printf '%s' "$subject" | tr '[:upper:]' '[:lower:]')
+            if ! printf '%s\n' "$normalized" | grep -Eq -- "$COMMIT_PATTERN"; then
               echo "::error::Commit fora do padrão: $subject"
               invalid=1
             fi

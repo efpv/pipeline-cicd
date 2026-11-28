@@ -140,7 +140,11 @@ Causa: `$/.github/workflows/...` resolve para o repositório do **caller raiz** 
 
 Correção: trocar as três chamadas por `efpv/pipeline-cicd/.github/workflows/<arquivo>.yml@v1` e publicar `v1.1.1` com o alias `v1` apontando para ela. `actionlint` passou limpo sem exceções após a troca.
 
-Lição: validação estática e `actionlint` não detectam resolução cross-repo nem acesso; somente a execução real no GitHub expôs ambos os problemas.
+Uma terceira execução revelou `Validar commits convencionais` falhando em `dev-template-fullstack` por dois commits legados na faixa analisada: `merge: trazer correcao...` e `Fix: Resolve 502...`. A branch daquele repositório foi criada a partir do `main` local divergente, não de `origin/main`.
+
+Correção: o validador agora ignora `merge:`/`Merge ...` de forma case-insensitive e compara o prefixo do tipo sem diferenciar maiúsculas, preservando o histórico legado sem reescrever commits. Publicado como `v1.1.2`, com alias `v1` atualizado.
+
+Lição: validação estática e `actionlint` não detectam resolução cross-repo, acesso nem histórico legado; somente a execução real no GitHub expôs os três problemas.
 
 Risco residual: catálogo público expõe os sete workflows legados. Nenhum segredo literal foi encontrado no repositório. Se algum dia um consumer privado precisar de acesso restrito, crie um segundo repositório privado de workflows com `access_level: user`.
 
