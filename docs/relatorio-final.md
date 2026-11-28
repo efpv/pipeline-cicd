@@ -2,7 +2,10 @@
 
 Data: 2026-11-28  
 Branch: `feat/catalogo-workflows-reutilizaveis` (criada de `origin/main`)  
-Modo de validação: estático. `gh` CLI indisponível no ambiente; nenhuma execução real no GitHub foi disparada.
+Commit: `2e5c003`  
+Branch remota: publicada em `origin/feat/catalogo-workflows-reutilizaveis`  
+PR: https://github.com/efpv/pipeline-cicd/pull/new/feat/catalogo-workflows-reutilizaveis  
+Modo de validação: estático. `gh` CLI indisponível no ambiente; nenhuma execução real no GitHub foi disparada e o PR precisa ser aberto manualmente pelo link acima.
 
 ## 1. Análise Inicial
 
