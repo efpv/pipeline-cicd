@@ -54,7 +54,7 @@ concurrency:
 jobs:
   version:
     name: Calcular versão candidata
-    uses: $/.github/workflows/reusable-versioning.yml
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-versioning.yml@v1
     with:
       mode: candidate
       base_branch: ${{ inputs.base_branch }}

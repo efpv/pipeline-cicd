@@ -54,7 +54,7 @@ Detalhes: [`analise-inicial.md`](./analise-inicial.md).
 - Release Please foi adotado como referência semântica, mas não como action: o Release PR cria um ciclo extra incompatível com RC em cada merge em `develop`.
 - semantic-release foi descartado por exigir Node e múltiplos plugins em cada repositório consumidor.
 - O parser de Conventional Commits ficou isolado em `reusable-versioning.yml`.
-- Chamadas internas usam `$/.github/workflows/...`, que resolve para o repositório/commit do workflow em execução. Isso evita `@main` e evita o problema de `./` em workflows aninhados vindos de outro repositório.
+- Chamadas internas usam `efpv/pipeline-cicd/.github/workflows/...@v1`. `$/` não funciona em chamadas aninhadas vindas de outro repositório: resolve para o repositório do caller raiz, não para o catálogo.
 - Consumidores devem fixar `@v1`, conforme `AGENTS.md` local; os exemplos `@main` de `tarefa.txt` não foram seguidos por precedência de regra local.
 - Todos os workflows novos declaram `permissions`, `concurrency` explícito e usam somente `ubuntu-latest`.
 
@@ -65,15 +65,15 @@ Detalhes: [`analise-inicial.md`](./analise-inicial.md).
 | Parse YAML dos 12 workflows (`yaml.safe_load`) | OK |
 | Inputs referenciados declarados | OK |
 | Outputs de workflow mapeados para jobs existentes | OK |
-| Referências `$/` apontando para arquivos existentes | OK |
+| Referências explícitas `efpv/pipeline-cicd/...@v1` apontando para arquivos existentes | OK |
 | Arquivos obrigatórios presentes | OK |
 | Parser SemVer com 6 cenários (`feat`, `fix`, breaking, RC incremental, docs-only) | OK |
 | Busca por `pull_request_target`, `workflow_run`, `secrets.*`, runner self-hosted nos arquivos novos | OK |
 | Busca por segredos literais (`ghp_`, `github_pat_`, `AKIA`, `BEGIN PRIVATE KEY`) | OK |
-| `actionlint` v1.7.12 | OK ao ignorar 3 avisos conhecidos de `workflow-call` para `$/`; linter ainda não reconhece essa sintaxe documentada pelo GitHub em 2026 |
+| `actionlint` v1.7.12 | OK, sem avisos, após troca de `$/` por referências explícitas `owner/repo@ref` |
 | Execução real em repositório consumidor | Não executada: `gh` CLI ausente no ambiente local |
 
-Os três avisos do `actionlint` são exclusivamente sobre `$/.github/workflows/...`. A documentação oficial do GitHub confirma `$/` como self repository reference para workflows reutilizáveis no mesmo commit. Nenhum erro de expressão, sintaxe ou output permaneceu.
+Nenhum erro de expressão, sintaxe ou output permaneceu. A validação estática, porém, não substituiu a execução real: foi ela que revelou o problema de acesso e o problema de chamada aninhada descritos na seção 8.
 
 ## 5. Riscos
 
@@ -83,7 +83,7 @@ Os três avisos do `actionlint` são exclusivamente sobre `$/.github/workflows/.
 | Commits fora do padrão convencional | Release automática não gera bump | Usar `force_release: true` ou corrigir commits |
 | Reexecução de release após novo commit | Release existente pode ser editada | `gh release view` garante idempotência; revisar notas |
 | Permissões insuficientes no consumidor | Auto-PR ou release falham | Conceder `contents: write` e `pull-requests: write` |
-| `actionlint` desatualizado | Avisos falsos em `$/` | Validar também com documentação oficial e execução real no GitHub |
+| Chamada aninhada com `$/` | Falha de resolução no repositório consumidor | Usar `efpv/pipeline-cicd/.github/workflows/...@v1` |
 | Divergência prévia de `main` | PR pode incluir histórico local não publicado | Branch criada de `origin/main`, não do merge local |
 
 ## 6. Rollback
@@ -126,6 +126,21 @@ Correção aplicada:
 - `PUT /repos/efpv/pipeline-cicd/actions/permissions/access` com `access_level: user` (HTTP 204) para consumidores privados.
 - `PATCH /repos/efpv/pipeline-cicd` com `visibility: public` (HTTP 200) para consumidores públicos, após decisão do usuário.
 - Verificação anônima: API retorna `private: false` e `raw.githubusercontent.com/efpv/pipeline-cicd/v1/.github/workflows/reusable-release.yml` retorna HTTP 200.
+
+Após essa correção, uma nova execução revelou uma segunda falha na mesma cadeia:
+
+```text
+".github/workflows/pr-validation.yml"
+-> "efpv/pipeline-cicd/.github/workflows/reusable-pr-validation.yml@v1"
+--> "./.github/workflows/reusable-code-quality.yml"
+: workflow was not found.
+```
+
+Causa: `$/.github/workflows/...` resolve para o repositório do **caller raiz** (o consumidor), não para o repositório do workflow chamado. O próprio GitHub normalizou `$/` para `./` na mensagem. Isso afetava `reusable-pr-validation.yml`, `reusable-release.yml` e `reusable-release-candidate.yml`.
+
+Correção: trocar as três chamadas por `efpv/pipeline-cicd/.github/workflows/<arquivo>.yml@v1` e publicar `v1.1.1` com o alias `v1` apontando para ela. `actionlint` passou limpo sem exceções após a troca.
+
+Lição: validação estática e `actionlint` não detectam resolução cross-repo nem acesso; somente a execução real no GitHub expôs ambos os problemas.
 
 Risco residual: catálogo público expõe os sete workflows legados. Nenhum segredo literal foi encontrado no repositório. Se algum dia um consumer privado precisar de acesso restrito, crie um segundo repositório privado de workflows com `access_level: user`.
 

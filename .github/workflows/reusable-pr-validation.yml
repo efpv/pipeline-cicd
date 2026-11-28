@@ -178,7 +178,7 @@ jobs:
     name: Quality gate
     needs: validate
     if: needs.validate.outputs.valid == 'true'
-    uses: $/.github/workflows/reusable-code-quality.yml
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-code-quality.yml@v1
     with:
       working_directory: ${{ inputs.working_directory }}
       lint_enabled: ${{ inputs.lint_enabled }}

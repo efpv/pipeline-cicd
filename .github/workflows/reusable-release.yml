@@ -59,7 +59,7 @@ concurrency:
 jobs:
   version:
     name: Calcular versão final
-    uses: $/.github/workflows/reusable-versioning.yml
+    uses: efpv/pipeline-cicd/.github/workflows/reusable-versioning.yml@v1
     with:
       mode: release
       base_branch: ${{ inputs.base_branch }}

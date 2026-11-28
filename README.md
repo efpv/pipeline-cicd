@@ -73,7 +73,10 @@ Regras de proteção recomendadas: [`docs/branch-protection.md`](./docs/branch-p
 
 ### Chamadas internas
 
-`reusable-pr-validation.yml` chama `reusable-code-quality.yml`, e os workflows de release chamam `reusable-versioning.yml`, usando `$/.github/workflows/...`. Essa sintaxe resolve para o mesmo repositório/commit do workflow em execução e evita duplicidade de lógica.
+`reusable-pr-validation.yml` chama `reusable-code-quality.yml`, e os workflows de release chamam `reusable-versioning.yml`, usando `efpv/pipeline-cicd/.github/workflows/...@v1`.
+
+> [!WARNING]
+> Não usar `$/.github/workflows/...` em chamadas aninhadas. Em workflow chamado por outro repositório, `$/` resolve para o repositório do **caller raiz**, não para o catálogo. O GitHub reporta `--> "./.github/workflows/reusable-code-quality.yml" : workflow was not found`. Referência explícita com `owner/repo@ref` é obrigatória.
 
 ## Estratégia de versão
 
