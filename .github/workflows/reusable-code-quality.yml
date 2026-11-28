@@ -1,0 +1,227 @@
+name: Qualidade de código (reusable)
+
+# Detecta automaticamente Python, JavaScript e TypeScript e executa
+# lint, testes, typecheck e build sem matrizes (um único runner).
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: "Diretório raiz do projeto dentro do checkout"
+        required: false
+        type: string
+        default: "."
+      lint_enabled:
+        description: "Executar lint"
+        required: false
+        type: boolean
+        default: true
+      test_enabled:
+        description: "Executar testes"
+        required: false
+        type: boolean
+        default: true
+      build_enabled:
+        description: "Executar build"
+        required: false
+        type: boolean
+        default: true
+      typecheck_enabled:
+        description: "Executar checagem de tipos quando tsconfig.json existir"
+        required: false
+        type: boolean
+        default: true
+      python_version:
+        description: "Versão do Python"
+        required: false
+        type: string
+        default: "3.12"
+      node_version:
+        description: "Versão do Node.js"
+        required: false
+        type: string
+        default: "22"
+      python_lint_command:
+        description: "Comando de lint Python"
+        required: false
+        type: string
+        default: "ruff check ."
+      python_test_command:
+        description: "Comando de testes Python"
+        required: false
+        type: string
+        default: "pytest -q"
+      node_lint_command:
+        description: "Comando de lint JavaScript/TypeScript"
+        required: false
+        type: string
+        default: "npm run lint --if-present"
+      node_test_command:
+        description: "Comando de testes JavaScript/TypeScript"
+        required: false
+        type: string
+        default: "npm test --if-present"
+      node_build_command:
+        description: "Comando de build JavaScript/TypeScript"
+        required: false
+        type: string
+        default: "npm run build --if-present"
+      typecheck_command:
+        description: "Comando de checagem de tipos TypeScript"
+        required: false
+        type: string
+        default: |
+          if [ -x node_modules/.bin/tsc ]; then
+            node_modules/.bin/tsc --noEmit
+          else
+            echo "TypeScript não instalado; typecheck ignorado."
+          fi
+    outputs:
+      python_detected:
+        description: "true quando requirements.txt ou pyproject.toml existem"
+        value: ${{ jobs.quality.outputs.python_detected }}
+      node_detected:
+        description: "true quando package.json existe"
+        value: ${{ jobs.quality.outputs.node_detected }}
+      typescript_detected:
+        description: "true quando tsconfig.json existe"
+        value: ${{ jobs.quality.outputs.typescript_detected }}
+      checks_passed:
+        description: "true quando todas as etapas habilitadas passaram"
+        value: ${{ jobs.quality.outputs.checks_passed }}
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Lint, testes e build
+    runs-on: ubuntu-latest
+    outputs:
+      python_detected: ${{ steps.detect.outputs.python }}
+      node_detected: ${{ steps.detect.outputs.node }}
+      typescript_detected: ${{ steps.detect.outputs.typescript }}
+      checks_passed: ${{ steps.result.outputs.passed }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Detectar stack
+        id: detect
+        run: |
+          set -euo pipefail
+          python=false
+          node=false
+          typescript=false
+          npm_lock=""
+
+          if [ -f requirements.txt ] || [ -f pyproject.toml ]; then
+            python=true
+          fi
+          if [ -f package.json ]; then
+            node=true
+          fi
+          if [ -f tsconfig.json ]; then
+            typescript=true
+          fi
+          if [ -f package-lock.json ]; then
+            npm_lock="package-lock.json"
+          fi
+
+          {
+            echo "python=$python"
+            echo "node=$node"
+            echo "typescript=$typescript"
+            echo "npm_lock=$npm_lock"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configurar Python
+        if: steps.detect.outputs.python == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python_version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            pyproject.toml
+
+      - name: Instalar dependências Python
+        if: steps.detect.outputs.python == 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install ruff pytest
+          if [ -f requirements.txt ]; then
+            python -m pip install -r requirements.txt
+          fi
+          if [ -f pyproject.toml ] && grep -q '^\[build-system\]' pyproject.toml; then
+            python -m pip install .
+          fi
+
+      - name: Lint Python
+        if: steps.detect.outputs.python == 'true' && inputs.lint_enabled && inputs.python_lint_command != ''
+        env:
+          COMMAND: ${{ inputs.python_lint_command }}
+        run: bash -c "$COMMAND"
+
+      - name: Testes Python
+        if: steps.detect.outputs.python == 'true' && inputs.test_enabled && inputs.python_test_command != ''
+        env:
+          COMMAND: ${{ inputs.python_test_command }}
+        run: |
+          if find . -type f \( -name 'test_*.py' -o -name '*_test.py' \) -print -quit | grep -q .; then
+            bash -c "$COMMAND"
+          else
+            echo "Nenhum teste Python encontrado; etapa ignorada."
+          fi
+
+      - name: Configurar Node.js
+        if: steps.detect.outputs.node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: ${{ steps.detect.outputs.npm_lock != '' && 'npm' || '' }}
+          cache-dependency-path: ${{ steps.detect.outputs.npm_lock }}
+
+      - name: Instalar dependências Node
+        if: steps.detect.outputs.node == 'true'
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Lint JavaScript/TypeScript
+        if: steps.detect.outputs.node == 'true' && inputs.lint_enabled && inputs.node_lint_command != ''
+        env:
+          COMMAND: ${{ inputs.node_lint_command }}
+        run: bash -c "$COMMAND"
+
+      - name: Checagem de tipos TypeScript
+        if: steps.detect.outputs.typescript == 'true' && inputs.typecheck_enabled && inputs.typecheck_command != ''
+        env:
+          COMMAND: ${{ inputs.typecheck_command }}
+        run: bash -c "$COMMAND"
+
+      - name: Testes JavaScript/TypeScript
+        if: steps.detect.outputs.node == 'true' && inputs.test_enabled && inputs.node_test_command != ''
+        env:
+          COMMAND: ${{ inputs.node_test_command }}
+        run: bash -c "$COMMAND"
+
+      - name: Build JavaScript/TypeScript
+        if: steps.detect.outputs.node == 'true' && inputs.build_enabled && inputs.node_build_command != ''
+        env:
+          COMMAND: ${{ inputs.node_build_command }}
+        run: bash -c "$COMMAND"
+
+      - name: Registrar sucesso
+        id: result
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,105 @@
+name: Release de produção (reusable)
+
+# Chamado no push em main. Calcula vMAJOR.MINOR.PATCH, cria tag e release final.
+
+on:
+  workflow_call:
+    inputs:
+      base_branch:
+        description: "Branch de produção (documentação/metadata)"
+        required: false
+        type: string
+        default: main
+      develop_branch:
+        description: "Branch de desenvolvimento (documentação/metadata)"
+        required: false
+        type: string
+        default: develop
+      version_prefix:
+        description: "Prefixo das tags Git"
+        required: false
+        type: string
+        default: v
+      prerelease_prefix:
+        description: "Prefixo das versões candidatas usado no cálculo do RC"
+        required: false
+        type: string
+        default: rc
+      initial_version:
+        description: "Versão inicial quando ainda não existir tag estável"
+        required: false
+        type: string
+        default: 0.1.0
+      force_release:
+        description: "Forçar release final mesmo sem commits releasáveis"
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: "Versão final calculada"
+        value: ${{ jobs.version.outputs.version }}
+      tag:
+        description: "Tag da release final"
+        value: ${{ jobs.version.outputs.tag }}
+      release_url:
+        description: "URL da release publicada"
+        value: ${{ jobs.publish_release.outputs.release_url }}
+      should_release:
+        description: "true quando a release foi publicada"
+        value: ${{ jobs.version.outputs.should_release }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Calcular versão final
+    uses: $/.github/workflows/reusable-versioning.yml
+    with:
+      mode: release
+      base_branch: ${{ inputs.base_branch }}
+      develop_branch: ${{ inputs.develop_branch }}
+      version_prefix: ${{ inputs.version_prefix }}
+      prerelease_prefix: ${{ inputs.prerelease_prefix }}
+      initial_version: ${{ inputs.initial_version }}
+      force_release: ${{ inputs.force_release }}
+
+  publish_release:
+    name: Publicar release final
+    needs: version
+    if: needs.version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_url: ${{ steps.publish.outputs.release_url }}
+    steps:
+      - name: Publicar release no GitHub Releases
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          CHANGELOG: ${{ needs.version.outputs.changelog }}
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$CHANGELOG" > CHANGELOG.md
+          TITLE="Release $TAG ($VERSION)"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file CHANGELOG.md
+          else
+            gh release create "$TAG" \
+              --title "$TITLE" \
+              --notes-file CHANGELOG.md \
+              --target "$TARGET"
+          fi
+
+          URL=$(gh release view "$TAG" --json url --jq .url)
+          echo "release_url=$URL" >> "$GITHUB_OUTPUT"
