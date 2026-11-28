@@ -105,7 +105,31 @@ Os três avisos do `actionlint` são exclusivamente sobre `$/.github/workflows/.
 6. Habilitar secret scanning, push protection e Dependabot na organização `efpv`.
 7. Se precisar de Release Please completo no futuro, substituir apenas `reusable-versioning.yml` e revisar a ADR.
 
-## 8. Skills Utilizadas e Justificativa
+## 8. Correção pós-validação: `workflow was not found`
+
+Após a implantação, o GitHub rejeitou os callers com:
+
+```text
+error parsing called workflow
+".github/workflows/release.yml"
+-> "efpv/pipeline-cicd/.github/workflows/reusable-release.yml@v1"
+: workflow was not found.
+```
+
+Diagnóstico:
+- Tag `v1` e arquivo `reusable-release.yml` confirmados no ref (`git cat-file -e v1:...`; API `contents` HTTP 200).
+- `efpv/pipeline-cicd` era privado com `access_level: none`.
+- `efpv` é conta **user**, não organization: a API recusou `access_level: organization` com HTTP 422 (`Only 'none' and 'user' ...`).
+- `analise-de-ativos`, `news-intelligence-hub` e `plataformaDeCursos` são públicos; repositório público não pode chamar workflow privado.
+
+Correção aplicada:
+- `PUT /repos/efpv/pipeline-cicd/actions/permissions/access` com `access_level: user` (HTTP 204) para consumidores privados.
+- `PATCH /repos/efpv/pipeline-cicd` com `visibility: public` (HTTP 200) para consumidores públicos, após decisão do usuário.
+- Verificação anônima: API retorna `private: false` e `raw.githubusercontent.com/efpv/pipeline-cicd/v1/.github/workflows/reusable-release.yml` retorna HTTP 200.
+
+Risco residual: catálogo público expõe os sete workflows legados. Nenhum segredo literal foi encontrado no repositório. Se algum dia um consumer privado precisar de acesso restrito, crie um segundo repositório privado de workflows com `access_level: user`.
+
+## 9. Skills Utilizadas e Justificativa
 
 | Skill | Justificativa |
 |---|---|

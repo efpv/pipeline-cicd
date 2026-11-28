@@ -7,6 +7,9 @@ Cada repositório consome os workflows por `workflow_call`. Não é necessário 
 > [!IMPORTANT]
 > Consumidores devem fixar uma tag de versão (`@v1`), nunca `@main`. Esta regra vem de [`AGENTS.md`](./AGENTS.md) e prevalece sobre os exemplos com `@main` presentes em `tarefa.txt`. Publicar `v1` é pré-requisito para o consumo estável.
 
+> [!NOTE]
+> `efpv/pipeline-cicd` é **público**. Repositório público não consegue chamar reusable workflow de repositório privado. O catálogo não contém segredos nem credenciais.
+
 ## Arquitetura
 
 ```text
@@ -203,6 +206,27 @@ git push origin v1:refs/tags/v1
 - `concurrency` serializa releases para evitar races.
 - Nenhuma action third-party nos novos workflows; `gh`, Python e Bash já estão no runner.
 - Nenhum runner self-hosted nos workflows do catálogo.
+
+## Diagnóstico: `workflow was not found`
+
+Erro típico ao validar um caller:
+
+```text
+error parsing called workflow
+".github/workflows/release.yml"
+-> "efpv/pipeline-cicd/.github/workflows/reusable-release.yml@v1"
+: workflow was not found.
+```
+
+Causa: `efpv` é conta **user**, não organization. Com o catálogo privado e `access_level: none`/`user`, apenas repositórios privados da mesma conta conseguiam chamar os workflows; consumidores públicos falhavam na resolução.
+
+Correção aplicada:
+1. Confirmar que a tag e o arquivo existem: `git cat-file -e v1:.github/workflows/reusable-release.yml`.
+2. Ajustar `Settings → Actions → General → Access` para `Accessible from repositories owned by 'efpv'` (`access_level: user`) — necessário para consumidores privados.
+3. Tornar `efpv/pipeline-cicd` público — necessário para `analise-de-ativos`, `news-intelligence-hub` e `plataformaDeCursos` (públicos).
+4. Verificar sem autenticação: `GET https://api.github.com/repos/efpv/pipeline-cicd` e leitura de `reusable-release.yml@v1`.
+
+`actionlint` não detecta esse problema: a sintaxe está correta; a falha é de acesso/resolução no lado do GitHub.
 
 ## Segurança
 
