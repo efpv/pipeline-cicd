@@ -154,6 +154,10 @@ Sétima falha: execuções `pull_request` disparadas pelos PRs criados pelo bot 
 
 Débito legado dos consumidores, isolado nos callers (sem alteração de código de aplicação): `dev-template-fullstack` desativou Black/isort/flake8, `Login.test.tsx` e o lint ESLint incompatível com `eslint.config.js`; `gestao_festas` desativou a suíte pytest que depende de PostgreSQL/serviços externos e adicionou `--passWithNoTests` ao Vitest. Typecheck, build e demais testes permanecem ativos.
 
+Com todos os checks verdes, os seis PRs foram mesclados: catálogo `#4` em `main`, `analise-de-ativos` `#17`, `dev-template-fullstack` `#3`, `gestao_festas` `#109` e `plataformaDeCursos` `#3` em `develop`, e `news-intelligence-hub` `#9` em `main`.
+
+Branch protection foi aplicada via REST API em `pipeline-cicd`, `analise-de-ativos`, `news-intelligence-hub` e `plataformaDeCursos` (`main` com 1 aprovação; `develop` sem aprovação obrigatória; checks reais exigidos). `dev-template-fullstack` e `gestao_festas` são privados em conta `user` sem GitHub Pro: a API respondeu HTTP 403 e a proteção não pôde ser aplicada. Nenhuma visibilidade foi alterada sem confirmação; detalhes em [`branch-protection.md`](./branch-protection.md).
+
 Lição: validação estática e `actionlint` não detectam resolução cross-repo, acesso, histórico legado, inferência de repo pelo `gh`, caminhos de cache relativos ao caller, permissões de criação de PR nem aprovação de workflows de bot; somente a execução real no GitHub expôs os sete problemas.
 
 Risco residual: catálogo público expõe os sete workflows legados. Nenhum segredo literal foi encontrado no repositório. Se algum dia um consumer privado precisar de acesso restrito, crie um segundo repositório privado de workflows com `access_level: user`.
