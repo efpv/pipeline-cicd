@@ -147,8 +147,8 @@ jobs:
           python-version: ${{ inputs.python_version }}
           cache: pip
           cache-dependency-path: |
-            requirements.txt
-            pyproject.toml
+            ${{ inputs.working_directory }}/requirements.txt
+            ${{ inputs.working_directory }}/pyproject.toml
 
       - name: Instalar dependências Python
         if: steps.detect.outputs.python == 'true'
@@ -186,7 +186,7 @@ jobs:
         with:
           node-version: ${{ inputs.node_version }}
           cache: ${{ steps.detect.outputs.npm_lock != '' && 'npm' || '' }}
-          cache-dependency-path: ${{ steps.detect.outputs.npm_lock }}
+          cache-dependency-path: ${{ inputs.working_directory }}/${{ steps.detect.outputs.npm_lock }}
 
       - name: Instalar dependências Node
         if: steps.detect.outputs.node == 'true'

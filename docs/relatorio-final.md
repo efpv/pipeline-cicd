@@ -144,9 +144,11 @@ Uma terceira execução revelou `Validar commits convencionais` falhando em `dev
 
 Correção: o validador agora ignora `merge:`/`Merge ...` de forma case-insensitive e compara o prefixo do tipo sem diferenciar maiúsculas, preservando o histórico legado sem reescrever commits. Publicado como `v1.1.2`, com alias `v1` atualizado.
 
-Quarta falha observada: em `analise-de-ativos`, o job `Criar ou atualizar PR` terminou com exit code 1 sem PR aberto. O `gh` não inferiu o repositório de forma confiável no checkout do reusable workflow. Correção: definir `GH_REPO` e passar `--repo "$GH_REPO"` em `gh pr list`, `gh pr create` e `gh pr edit`. Publicado como `v1.1.3`, com alias `v1` atualizado.
+Quarta falha observada: em `analise-de-ativos`, o job `Criar ou atualizar PR` terminou com exit code 1 sem PR aberto. O `gh` não inferiu o repositório de forma confiável no checkout do reusable workflow. Tentativa `v1.1.3` com `GH_REPO`/`--repo` não resolveu. Correção definitiva em `v1.1.4`: sincronização do PR via REST API (`curl` + `jq`), sem `gh`.
 
-Lição: validação estática e `actionlint` não detectam resolução cross-repo, acesso, histórico legado nem inferência de repo pelo `gh`; somente a execução real no GitHub expôs os quatro problemas.
+Quinta falha: em `dev-template-fullstack`, `Configurar Python` falhou porque `cache-dependency-path` procurava `requirements.txt` na raiz, enquanto o caller usa `working_directory: backend`. Correção em `v1.1.4`: prefixar os caminhos de cache de pip e npm com `inputs.working_directory`.
+
+Lição: validação estática e `actionlint` não detectam resolução cross-repo, acesso, histórico legado, inferência de repo pelo `gh` nem caminhos de cache relativos ao caller; somente a execução real no GitHub expôs os cinco problemas.
 
 Risco residual: catálogo público expõe os sete workflows legados. Nenhum segredo literal foi encontrado no repositório. Se algum dia um consumer privado precisar de acesso restrito, crie um segundo repositório privado de workflows com `access_level: user`.
 

@@ -216,24 +216,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          GITHUB_API_URL: ${{ github.api_url }}
           BRANCH_NAME: ${{ github.ref_name }}
           BASE_BRANCH: ${{ inputs.base_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
+          API="$GITHUB_API_URL/repos/$GH_REPO"
+          OWNER="${GH_REPO%%/*}"
+          AUTH=(-H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2026-03-10")
           TITLE="Autopr: $BRANCH_NAME -> $BASE_BRANCH"
           BODY=$(printf 'PR criado automaticamente pelo workflow de validação.\n\n- Branch: `%s`\n- Base: `%s`\n- Execução: %s\n' "$BRANCH_NAME" "$BASE_BRANCH" "$RUN_URL")
-          EXISTING=$(gh pr list --repo "$GH_REPO" --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
-            --json number --jq '.[0].number // empty' 2>/dev/null || true)
+
+          EXISTING=$(curl -sSf "${AUTH[@]}" -X GET "$API/pulls" --get \
+            --data-urlencode "state=open" \
+            --data-urlencode "head=$OWNER:$BRANCH_NAME" \
+            --data-urlencode "base=$BASE_BRANCH" \
+            --data-urlencode "per_page=1" | jq -r '.[0].number // empty' || true)
 
           if [ -n "$EXISTING" ]; then
-            gh pr edit "$EXISTING" --repo "$GH_REPO" --title "$TITLE" --body "$BODY"
+            PAYLOAD=$(jq -n --arg title "$TITLE" --arg body "$BODY" '{title: $title, body: $body}')
+            curl -sSf "${AUTH[@]}" -X PATCH "$API/pulls/$EXISTING" -d "$PAYLOAD" >/dev/null
             NUMBER="$EXISTING"
           else
-            gh pr create --repo "$GH_REPO" --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
-              --title "$TITLE" --body "$BODY" >/dev/null
-            NUMBER=$(gh pr list --repo "$GH_REPO" --head "$BRANCH_NAME" --base "$BASE_BRANCH" \
-              --json number --jq '.[0].number')
+            PAYLOAD=$(jq -n --arg title "$TITLE" --arg head "$BRANCH_NAME" --arg base "$BASE_BRANCH" --arg body "$BODY" \
+              '{title: $title, head: $head, base: $base, body: $body}')
+            CREATED=$(curl -sSf "${AUTH[@]}" -X POST "$API/pulls" -d "$PAYLOAD")
+            NUMBER=$(printf '%s' "$CREATED" | jq -r '.number')
           fi
 
           echo "pr_number=$NUMBER" >> "$GITHUB_OUTPUT"
