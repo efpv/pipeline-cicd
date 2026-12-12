@@ -1,0 +1,304 @@
+name: Versionamento SemVer (reusable)
+
+# Calcula a próxima versão sem criar tags/releases.
+# Entrada: commits convencionais desde a última tag estável.
+# Saída: versão, tag, bump, changelog e metadata.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Modo de cálculo: candidate (pré-release) ou release (final)"
+        required: false
+        type: string
+        default: release
+      base_branch:
+        description: "Branch de produção usada como referência documental"
+        required: false
+        type: string
+        default: main
+      develop_branch:
+        description: "Branch de desenvolvimento usada como referência documental"
+        required: false
+        type: string
+        default: develop
+      version_prefix:
+        description: "Prefixo das tags Git"
+        required: false
+        type: string
+        default: v
+      prerelease_prefix:
+        description: "Prefixo das versões candidatas"
+        required: false
+        type: string
+        default: rc
+      initial_version:
+        description: "Versão inicial quando ainda não existir tag estável"
+        required: false
+        type: string
+        default: 0.1.0
+      force_release:
+        description: "Forçar release final mesmo sem commits releasáveis"
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: "Versão calculada (ex: 1.2.0 ou 1.2.0-rc.1)"
+        value: ${{ jobs.compute.outputs.version }}
+      tag:
+        description: "Tag calculada (ex: v1.2.0-rc.1)"
+        value: ${{ jobs.compute.outputs.tag }}
+      previous_version:
+        description: "Última versão estável encontrada"
+        value: ${{ jobs.compute.outputs.previous_version }}
+      bump:
+        description: "Tipo de bump: major, minor, patch ou none"
+        value: ${{ jobs.compute.outputs.bump }}
+      is_prerelease:
+        description: "true quando mode=candidate"
+        value: ${{ jobs.compute.outputs.is_prerelease }}
+      should_release:
+        description: "true quando uma nova tag/release deve ser publicada"
+        value: ${{ jobs.compute.outputs.should_release }}
+      tag_exists:
+        description: "true quando a tag calculada já existe"
+        value: ${{ jobs.compute.outputs.tag_exists }}
+      changelog:
+        description: "Changelog Markdown gerado a partir dos commits"
+        value: ${{ jobs.compute.outputs.changelog }}
+      metadata:
+        description: "Metadata JSON da versão calculada"
+        value: ${{ jobs.compute.outputs.metadata }}
+
+permissions:
+  contents: read
+
+jobs:
+  compute:
+    name: Calcular versão
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.semver.outputs.version }}
+      tag: ${{ steps.semver.outputs.tag }}
+      previous_version: ${{ steps.semver.outputs.previous_version }}
+      bump: ${{ steps.semver.outputs.bump }}
+      is_prerelease: ${{ steps.semver.outputs.is_prerelease }}
+      should_release: ${{ steps.semver.outputs.should_release }}
+      tag_exists: ${{ steps.semver.outputs.tag_exists }}
+      changelog: ${{ steps.semver.outputs.changelog }}
+      metadata: ${{ steps.semver.outputs.metadata }}
+    steps:
+      - name: Checkout com histórico completo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Calcular versão e changelog
+        id: semver
+        env:
+          MODE: ${{ inputs.mode }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          DEVELOP_BRANCH: ${{ inputs.develop_branch }}
+          VERSION_PREFIX: ${{ inputs.version_prefix }}
+          PRERELEASE_PREFIX: ${{ inputs.prerelease_prefix }}
+          INITIAL_VERSION: ${{ inputs.initial_version }}
+          FORCE_RELEASE: ${{ inputs.force_release }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import uuid
+
+          def git(*args: str) -> str:
+              return subprocess.check_output(
+                  ["git", *args], text=True, stderr=subprocess.DEVNULL
+              ).strip()
+
+          def write_output(name: str, value: object) -> None:
+              text = str(value)
+              path = os.environ["GITHUB_OUTPUT"]
+              with open(path, "a", encoding="utf-8") as handle:
+                  if "\n" in text:
+                      delimiter = "EOF_" + uuid.uuid4().hex
+                      handle.write(f"{name}<<{delimiter}\n{text}\n{delimiter}\n")
+                  else:
+                      handle.write(f"{name}={text}\n")
+
+          def bool_text(value: bool) -> str:
+              return "true" if value else "false"
+
+          prefix = os.environ["VERSION_PREFIX"]
+          prerelease = os.environ["PRERELEASE_PREFIX"]
+          mode = os.environ["MODE"].strip().lower()
+          initial = os.environ["INITIAL_VERSION"]
+          force = os.environ.get("FORCE_RELEASE", "false").lower() == "true"
+
+          if mode not in {"candidate", "release"}:
+              raise SystemExit(f"MODE inválido: {mode}. Use candidate ou release.")
+
+          stable_pattern = re.compile(
+              rf"^{re.escape(prefix)}(\d+)\.(\d+)\.(\d+)$"
+          )
+          all_tags = [tag for tag in git("tag", "--list").splitlines() if tag]
+          stable = []
+          for tag in all_tags:
+              match = stable_pattern.match(tag)
+              if match:
+                  stable.append((tuple(int(part) for part in match.groups()), tag))
+          stable.sort()
+
+          previous_tuple = stable[-1][0] if stable else (0, 0, 0)
+          previous_tag = stable[-1][1] if stable else ""
+          previous_version = ".".join(str(part) for part in previous_tuple)
+
+          fmt = "%s%x1f%h%x1f%b%x1e"
+          rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
+          raw = git("log", f"--format={fmt}", rev_range)
+
+          records = []
+          for block in raw.split("\x1e"):
+              block = block.strip()
+              if not block:
+                  continue
+              parts = block.split("\x1f", 2)
+              subject = parts[0].strip()
+              short_sha = parts[1].strip() if len(parts) > 1 else ""
+              body = parts[2].strip() if len(parts) > 2 else ""
+              if not subject or subject.startswith("Merge "):
+                  continue
+              match = re.match(r"^([A-Za-z]+)(\([^)]+\))?(!)?:\s+(.+)$", subject)
+              kind = match.group(1).lower() if match else "other"
+              breaking = bool(match and match.group(3)) or bool(
+                  re.search(r"^BREAKING CHANGE:", body, re.MULTILINE | re.IGNORECASE)
+              )
+              records.append(
+                  {
+                      "type": kind,
+                      "subject": subject,
+                      "sha": short_sha,
+                      "breaking": breaking,
+                  }
+              )
+
+          bump = "none"
+          for record in records:
+              if record["breaking"]:
+                  bump = "major"
+                  break
+              if record["type"] == "feat":
+                  bump = "minor"
+              elif record["type"] in {"fix", "perf", "refactor"} and bump == "none":
+                  bump = "patch"
+
+          major, minor, patch = previous_tuple
+          if stable:
+              if bump == "major":
+                  base = (major + 1, 0, 0)
+              elif bump == "minor":
+                  base = (major, minor + 1, 0)
+              elif bump == "patch":
+                  base = (major, minor, patch + 1)
+              else:
+                  base = previous_tuple
+          elif bump == "major":
+              base = (1, 0, 0)
+          elif bump == "minor":
+              base = (0, 1, 0)
+          elif bump == "patch":
+              base = (0, 0, 1)
+          else:
+              base = tuple(int(part) for part in initial.split("."))
+
+          base_version = ".".join(str(part) for part in base)
+          candidate_pattern = re.compile(
+              rf"^{re.escape(prefix)}{re.escape(base_version)}-{re.escape(prerelease)}\.(\d+)$"
+          )
+          candidate_numbers = [
+              int(match.group(1))
+              for tag in all_tags
+              if (match := candidate_pattern.match(tag))
+          ]
+          candidate_number = max(candidate_numbers) + 1 if candidate_numbers else 1
+
+          is_prerelease = mode == "candidate"
+          version = (
+              f"{base_version}-{prerelease}.{candidate_number}"
+              if is_prerelease
+              else base_version
+          )
+          tag = f"{prefix}{version}"
+          tag_exists = tag in all_tags
+
+          if is_prerelease:
+              should_release = not tag_exists
+          else:
+              should_release = (
+                  not tag_exists and (bump != "none" or not stable or force)
+              )
+
+          labels = {
+              "feat": "Features",
+              "fix": "Correções",
+              "perf": "Performance",
+              "refactor": "Refatoração",
+          }
+          lines = [f"## {tag}", ""]
+          if bump == "major":
+              lines.append("> **BREAKING CHANGE** detectada nos commits.")
+              lines.append("")
+
+          for kind, title in labels.items():
+              items = [item for item in records if item["type"] == kind]
+              if not items:
+                  continue
+              lines.extend([f"### {title}", ""])
+              for item in items:
+                  suffix = f" ({item['sha']})" if item["sha"] else ""
+                  lines.append(f"- {item['subject']}{suffix}")
+              lines.append("")
+
+          others = [item for item in records if item["type"] not in labels]
+          if others:
+              lines.extend(["### Outros", ""])
+              for item in others:
+                  suffix = f" ({item['sha']})" if item["sha"] else ""
+                  lines.append(f"- {item['subject']}{suffix}")
+              lines.append("")
+
+          if len(lines) == 2:
+              lines.append("Nenhuma mudança convencional detectada.")
+          changelog = "\n".join(lines).strip() + "\n"
+
+          metadata = json.dumps(
+              {
+                  "version": version,
+                  "tag": tag,
+                  "previous_version": previous_version or "0.0.0",
+                  "bump": bump,
+                  "mode": mode,
+                  "is_prerelease": is_prerelease,
+                  "should_release": should_release,
+                  "tag_exists": tag_exists,
+                  "commit_count": len(records),
+                  "base_branch": os.environ["BASE_BRANCH"],
+                  "develop_branch": os.environ["DEVELOP_BRANCH"],
+              },
+              ensure_ascii=False,
+              indent=2,
+          )
+
+          write_output("version", version)
+          write_output("tag", tag)
+          write_output("previous_version", previous_version or "0.0.0")
+          write_output("bump", bump)
+          write_output("is_prerelease", bool_text(is_prerelease))
+          write_output("should_release", bool_text(should_release))
+          write_output("tag_exists", bool_text(tag_exists))
+          write_output("changelog", changelog)
+          write_output("metadata", metadata)
+          PY
