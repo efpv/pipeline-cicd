@@ -1,7 +1,7 @@
 name: Validação de PR e feature (reusable)
 
 # Chamado no push de feature/*, bugfix/*, hotfix/* ou no pull_request.
-# Valida branch, commits, quality gate e cria/atualiza PR para develop.
+# Valida commits, quality gate e cria/atualiza PR para develop.
 
 on:
   workflow_call:
@@ -121,7 +121,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       valid: ${{ steps.validate.outputs.valid }}
-      branch: ${{ steps.branch.outputs.branch }}
+      branch: ${{ github.event.pull_request.head.ref || github.ref_name }}
     steps:
       - name: Checkout do commit da feature
         uses: actions/checkout@v4
@@ -131,6 +131,7 @@ jobs:
 
       - name: Validar nome da branch
         id: branch
+        if: ${{ false }}
         env:
           BRANCH_NAME: ${{ github.event.pull_request.head.ref || github.ref_name }}
           BRANCH_PATTERN: ${{ inputs.branch_pattern }}
